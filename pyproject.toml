@@ -7,7 +7,7 @@ name = "dirichlet-forest"
 version = "0.1.0"
 description = "Dirichlet-Multinomial Bagging RF and Dirichlet-Weighted RF (scikit-learn compatible)"
 readme = "README.md"
-authors = [{ name = "Viet Le", email = "viet.le@example.com" }]
+authors = [{ name = "Quoc Viet Le", email = "quocvietlework@gmail.com" }]
 license = { file = "LICENSE" }
 requires-python = ">=3.9"
 dependencies = [
@@ -30,8 +30,8 @@ classifiers = [
 ]
 
 [project.urls]
-Source = "https://github.com/vietle/dirichlet_forest"
-Issues = "https://github.com/vietle/dirichlet_forest/issues"
+Source = "https://github.com/q-vietle/dirichlet_forest"
+Issues = "https://github.com/q-vietle/dirichlet_forest/issues"
 
 [project.optional-dependencies]
 test = ["pytest>=7.0", "pytest-cov>=4.1"]
