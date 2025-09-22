@@ -1,0 +1,448 @@
+"""Scikit-learn compatible Dirichlet forest estimators."""
+
+from __future__ import annotations
+
+import numpy as np
+from joblib import Parallel, delayed
+from sklearn.base import BaseEstimator, ClassifierMixin, RegressorMixin, clone
+from sklearn.metrics import r2_score
+from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
+from sklearn.utils import check_random_state
+from sklearn.utils.validation import check_array, check_is_fitted, check_X_y
+
+from ._utils import adjust_dirichlet_params, prepare_sample_indices, resolve_alpha_vector
+
+__all__ = [
+    "DirichletWeightedRFClassifier",
+    "DirichletWeightedRFRegressor",
+    "DirichletMultinomialBaggingRFClassifier",
+    "DirichletMultinomialBaggingRFRegressor",
+]
+
+
+def _validate_n_estimators(n_estimators: int) -> None:
+    if int(n_estimators) < 1:
+        raise ValueError("n_estimators must be at least 1")
+
+
+class _BaseForest(BaseEstimator):
+    """Shared helpers for Dirichlet-based forests."""
+
+    def __init__(self, base_estimator=None, max_depth=None, max_features=None, random_state=None, n_jobs=None):
+        self.base_estimator = base_estimator
+        self.max_depth = max_depth
+        self.max_features = max_features
+        self.random_state = random_state
+        self.n_jobs = n_jobs
+
+    def _make_classifier(self, rng) -> DecisionTreeClassifier:
+        if self.base_estimator is None:
+            return DecisionTreeClassifier(
+                max_depth=self.max_depth,
+                max_features=self.max_features,
+                random_state=rng.randint(0, 2**31 - 1),
+            )
+        est = clone(self.base_estimator)
+        overrides = {}
+        if self.max_depth is not None:
+            overrides["max_depth"] = self.max_depth
+        if self.max_features is not None:
+            overrides["max_features"] = self.max_features
+        if overrides:
+            est.set_params(**overrides)
+        try:
+            est.set_params(random_state=rng.randint(0, 2**31 - 1))
+        except Exception:
+            pass
+        return est
+
+    def _make_regressor(self, rng) -> DecisionTreeRegressor:
+        if self.base_estimator is None:
+            return DecisionTreeRegressor(
+                max_depth=self.max_depth,
+                max_features=self.max_features,
+                random_state=rng.randint(0, 2**31 - 1),
+            )
+        est = clone(self.base_estimator)
+        overrides = {}
+        if self.max_depth is not None:
+            overrides["max_depth"] = self.max_depth
+        if self.max_features is not None:
+            overrides["max_features"] = self.max_features
+        if overrides:
+            est.set_params(**overrides)
+        try:
+            est.set_params(random_state=rng.randint(0, 2**31 - 1))
+        except Exception:
+            pass
+        return est
+
+
+class DirichletWeightedRFClassifier(_BaseForest, ClassifierMixin):
+    """Random forest variant using per-tree Dirichlet weights."""
+
+    def __init__(
+        self,
+        n_estimators: int = 100,
+        alpha: float | np.ndarray = 1.0,
+        base_estimator=None,
+        max_depth=None,
+        max_features=None,
+        random_state=None,
+        voting: str = "soft",
+        n_jobs=None,
+    ) -> None:
+        super().__init__(base_estimator, max_depth, max_features, random_state, n_jobs)
+        self.n_estimators = n_estimators
+        self.alpha = alpha
+        self.voting = voting
+
+    def fit(self, X, y, sample_weight=None):
+        X, y = check_X_y(X, y)
+        _validate_n_estimators(self.n_estimators)
+        rng = check_random_state(self.random_state)
+        n_samples = X.shape[0]
+
+        indices, weight_norm = prepare_sample_indices(sample_weight, n_samples)
+        X_used = X[indices]
+        y_used = y[indices]
+
+        classes = np.unique(y_used)
+        if classes.size < 2:
+            raise ValueError("At least two classes with positive weight are required")
+        self.classes_ = classes
+        self.n_features_in_ = X_used.shape[1]
+
+        alpha_vec = resolve_alpha_vector(self.alpha, n_samples, indices)
+        if weight_norm is not None:
+            alpha_vec = adjust_dirichlet_params(alpha_vec, weight_norm)
+
+        dirichlet_draws = [rng.dirichlet(alpha_vec) for _ in range(self.n_estimators)]
+        seeds = rng.randint(0, 2**31 - 1, size=self.n_estimators, dtype=np.int64)
+
+        def _fit_one(k):
+            local_rng = np.random.RandomState(int(seeds[k]))
+            est = self._make_classifier(local_rng)
+            est.fit(X_used, y_used, sample_weight=dirichlet_draws[k])
+            return est
+
+        self.estimators_ = Parallel(n_jobs=self.n_jobs, prefer="threads")(
+            delayed(_fit_one)(k) for k in range(self.n_estimators)
+        )
+        return self
+
+    def predict_proba(self, X):
+        check_is_fitted(self, "estimators_")
+        X = check_array(X)
+        total = np.zeros((X.shape[0], len(self.classes_)), dtype=float)
+        for est in self.estimators_:
+            proba = est.predict_proba(X)
+            aligned = np.zeros_like(total)
+            idx_map = np.searchsorted(self.classes_, est.classes_)
+            aligned[:, idx_map] = proba
+            total += aligned
+        return total / len(self.estimators_)
+
+    def predict(self, X):
+        check_is_fitted(self, "estimators_")
+        X = check_array(X)
+        if self.voting == "hard":
+            votes = np.zeros((X.shape[0], len(self.classes_)), dtype=int)
+            for est in self.estimators_:
+                pred = est.predict(X)
+                idx = np.searchsorted(self.classes_, pred)
+                votes[np.arange(X.shape[0]), idx] += 1
+            winners = votes.argmax(axis=1)
+            ties = (votes == votes.max(axis=1, keepdims=True)).sum(axis=1) > 1
+            if np.any(ties):
+                proba = self.predict_proba(X)
+                for i in np.where(ties)[0]:
+                    tied = np.flatnonzero(votes[i] == votes[i].max())
+                    winners[i] = tied[np.argmax(proba[i, tied])]
+            return self.classes_[winners]
+        proba = self.predict_proba(X)
+        return self.classes_[np.argmax(proba, axis=1)]
+
+    @property
+    def feature_importances_(self):
+        check_is_fitted(self, "estimators_")
+        if not self.estimators_:
+            raise AttributeError("No estimators fitted")
+        stacked = [
+            getattr(est, "feature_importances_", np.zeros(self.n_features_in_))
+            for est in self.estimators_
+        ]
+        return np.mean(stacked, axis=0)
+
+
+class DirichletWeightedRFRegressor(_BaseForest, RegressorMixin):
+    """Random forest regressor using per-tree Dirichlet weights."""
+
+    def __init__(
+        self,
+        n_estimators: int = 100,
+        alpha: float | np.ndarray = 1.0,
+        base_estimator=None,
+        max_depth=None,
+        max_features=None,
+        random_state=None,
+        n_jobs=None,
+    ) -> None:
+        super().__init__(base_estimator, max_depth, max_features, random_state, n_jobs)
+        self.n_estimators = n_estimators
+        self.alpha = alpha
+
+    def fit(self, X, y, sample_weight=None):
+        X, y = check_X_y(X, y, y_numeric=True)
+        _validate_n_estimators(self.n_estimators)
+        rng = check_random_state(self.random_state)
+        n_samples = X.shape[0]
+
+        indices, weight_norm = prepare_sample_indices(sample_weight, n_samples)
+        X_used = X[indices]
+        y_used = y[indices]
+        self.n_features_in_ = X_used.shape[1]
+
+        alpha_vec = resolve_alpha_vector(self.alpha, n_samples, indices)
+        if weight_norm is not None:
+            alpha_vec = adjust_dirichlet_params(alpha_vec, weight_norm)
+
+        dirichlet_draws = [rng.dirichlet(alpha_vec) for _ in range(self.n_estimators)]
+        seeds = rng.randint(0, 2**31 - 1, size=self.n_estimators, dtype=np.int64)
+
+        def _fit_one(k):
+            local_rng = np.random.RandomState(int(seeds[k]))
+            est = self._make_regressor(local_rng)
+            est.fit(X_used, y_used, sample_weight=dirichlet_draws[k])
+            return est
+
+        self.estimators_ = Parallel(n_jobs=self.n_jobs, prefer="threads")(
+            delayed(_fit_one)(k) for k in range(self.n_estimators)
+        )
+        return self
+
+    def predict(self, X):
+        check_is_fitted(self, "estimators_")
+        X = check_array(X)
+        preds = [est.predict(X) for est in self.estimators_]
+        return np.mean(preds, axis=0)
+
+    @property
+    def feature_importances_(self):
+        check_is_fitted(self, "estimators_")
+        if not self.estimators_:
+            raise AttributeError("No estimators fitted")
+        stacked = [
+            getattr(est, "feature_importances_", np.zeros(self.n_features_in_))
+            for est in self.estimators_
+        ]
+        return np.mean(stacked, axis=0)
+
+
+class DirichletMultinomialBaggingRFClassifier(_BaseForest, ClassifierMixin):
+    """Random forest with Dirichlet–Multinomial bagging."""
+
+    def __init__(
+        self,
+        n_estimators: int = 100,
+        alpha: float | np.ndarray = 1.0,
+        base_estimator=None,
+        max_depth=None,
+        max_features=None,
+        random_state=None,
+        oob_score: bool = False,
+        n_jobs=None,
+    ) -> None:
+        super().__init__(base_estimator, max_depth, max_features, random_state, n_jobs)
+        self.n_estimators = n_estimators
+        self.alpha = alpha
+        self.oob_score = oob_score
+
+    def fit(self, X, y, sample_weight=None):
+        X, y = check_X_y(X, y)
+        _validate_n_estimators(self.n_estimators)
+        rng = check_random_state(self.random_state)
+        n_samples = X.shape[0]
+
+        indices, weight_norm = prepare_sample_indices(sample_weight, n_samples)
+        X_used = X[indices]
+        y_used = y[indices]
+
+        classes = np.unique(y_used)
+        if classes.size < 2:
+            raise ValueError("At least two classes with positive weight are required")
+        self.classes_ = classes
+        self.n_features_in_ = X_used.shape[1]
+
+        alpha_vec = resolve_alpha_vector(self.alpha, n_samples, indices)
+        if weight_norm is not None:
+            alpha_vec = adjust_dirichlet_params(alpha_vec, weight_norm)
+
+        self.estimators_ = []
+        self.sample_counts_ = []
+
+        if self.oob_score:
+            oob_sum = np.zeros((X_used.shape[0], len(self.classes_)), dtype=float)
+            oob_counts = np.zeros(X_used.shape[0], dtype=int)
+
+        for _ in range(self.n_estimators):
+            probs = rng.dirichlet(alpha_vec)
+            counts = rng.multinomial(X_used.shape[0], probs).astype(float, copy=False)
+
+            est = self._make_classifier(rng)
+            est.fit(X_used, y_used, sample_weight=counts)
+            self.estimators_.append(est)
+            self.sample_counts_.append(counts.astype(int, copy=False))
+
+            if self.oob_score:
+                oob_mask = counts == 0.0
+                if np.any(oob_mask):
+                    proba_est = est.predict_proba(X_used[oob_mask])
+                    aligned = np.zeros((proba_est.shape[0], len(self.classes_)), dtype=float)
+                    idx_map = np.searchsorted(self.classes_, est.classes_)
+                    aligned[:, idx_map] = proba_est
+                    oob_sum[oob_mask] += aligned
+                    oob_counts[oob_mask] += 1
+
+        if self.oob_score:
+            has_oob = oob_counts > 0
+            if not np.any(has_oob):
+                raise ValueError(
+                    "oob_score=True but there are no out-of-bag samples; increase n_estimators"
+                )
+            oob_df = np.full((X_used.shape[0], len(self.classes_)), np.nan, dtype=float)
+            oob_df[has_oob] = oob_sum[has_oob] / oob_counts[has_oob, None]
+            self.oob_decision_function_ = oob_df
+            preds = np.full(X_used.shape[0], -1, dtype=int)
+            preds[has_oob] = np.argmax(oob_df[has_oob], axis=1)
+            y_true_idx = np.searchsorted(self.classes_, y_used)
+            valid = has_oob
+            self.oob_score_ = np.mean(preds[valid] == y_true_idx[valid])
+
+        return self
+
+    def predict_proba(self, X):
+        check_is_fitted(self, "estimators_")
+        X = check_array(X)
+        total = np.zeros((X.shape[0], len(self.classes_)), dtype=float)
+        for est in self.estimators_:
+            proba_est = est.predict_proba(X)
+            aligned = np.zeros_like(total)
+            idx_map = np.searchsorted(self.classes_, est.classes_)
+            aligned[:, idx_map] = proba_est
+            total += aligned
+        return total / len(self.estimators_)
+
+    def predict(self, X):
+        proba = self.predict_proba(X)
+        return self.classes_[np.argmax(proba, axis=1)]
+
+    @property
+    def feature_importances_(self):
+        check_is_fitted(self, "estimators_")
+        if not self.estimators_:
+            raise AttributeError("No estimators fitted")
+        stacked = [
+            getattr(est, "feature_importances_", np.zeros(self.n_features_in_))
+            for est in self.estimators_
+        ]
+        return np.mean(stacked, axis=0)
+
+
+class DirichletMultinomialBaggingRFRegressor(_BaseForest, RegressorMixin):
+    """Regression counterpart of the Dirichlet–Multinomial bagging forest."""
+
+    def __init__(
+        self,
+        n_estimators: int = 100,
+        alpha: float | np.ndarray = 1.0,
+        base_estimator=None,
+        max_features=None,
+        max_depth=None,
+        random_state=None,
+        oob_score: bool = False,
+        n_jobs=None,
+    ) -> None:
+        super().__init__(base_estimator, max_depth, max_features, random_state, n_jobs)
+        self.n_estimators = n_estimators
+        self.alpha = alpha
+        self.oob_score = oob_score
+
+    def fit(self, X, y, sample_weight=None):
+        X, y = check_X_y(X, y, y_numeric=True)
+        _validate_n_estimators(self.n_estimators)
+        rng = check_random_state(self.random_state)
+        n_samples = X.shape[0]
+
+        indices, weight_norm = prepare_sample_indices(sample_weight, n_samples)
+        X_used = X[indices]
+        y_used = y[indices]
+        self.n_features_in_ = X_used.shape[1]
+
+        alpha_vec = resolve_alpha_vector(self.alpha, n_samples, indices)
+        if weight_norm is not None:
+            alpha_vec = adjust_dirichlet_params(alpha_vec, weight_norm)
+
+        self.estimators_ = []
+        self.sample_counts_ = []
+
+        if self.oob_score:
+            oob_sum = np.zeros(X_used.shape[0], dtype=float)
+            oob_counts = np.zeros(X_used.shape[0], dtype=int)
+
+        for _ in range(self.n_estimators):
+            probs = rng.dirichlet(alpha_vec)
+            counts = rng.multinomial(X_used.shape[0], probs).astype(float, copy=False)
+
+            est = self._make_regressor(rng)
+            est.fit(X_used, y_used, sample_weight=counts)
+            self.estimators_.append(est)
+            self.sample_counts_.append(counts.astype(int, copy=False))
+
+            if self.oob_score:
+                oob_mask = counts == 0.0
+                if np.any(oob_mask):
+                    pred = est.predict(X_used[oob_mask])
+                    oob_sum[oob_mask] += pred
+                    oob_counts[oob_mask] += 1
+
+        if self.oob_score:
+            has_oob = oob_counts > 0
+            if not np.any(has_oob):
+                raise ValueError(
+                    "oob_score=True but there are no out-of-bag samples; increase n_estimators"
+                )
+            oob_pred = np.full(X_used.shape[0], np.nan, dtype=float)
+            oob_pred[has_oob] = oob_sum[has_oob] / oob_counts[has_oob]
+            self.oob_prediction_ = oob_pred
+            self.oob_score_ = r2_score(y_used[has_oob], oob_pred[has_oob])
+
+        return self
+
+    def predict(self, X):
+        check_is_fitted(self, "estimators_")
+        X = check_array(X)
+        preds = [est.predict(X) for est in self.estimators_]
+        return np.mean(preds, axis=0)
+
+    @property
+    def feature_importances_(self):
+        check_is_fitted(self, "estimators_")
+        if not self.estimators_:
+            raise AttributeError("No estimators fitted")
+        stacked = [
+            getattr(est, "feature_importances_", np.zeros(self.n_features_in_))
+            for est in self.estimators_
+        ]
+        return np.mean(stacked, axis=0)
+
+
+def _oob_mask_from_counts(sample_counts, n_samples):
+    """Return a (n_estimators, n_samples) OOB mask from per-tree counts."""
+
+    if sample_counts is None:
+        raise AttributeError("sample_counts_ is None; Dirichlet–Multinomial counts unavailable")
+    mask = np.zeros((len(sample_counts), n_samples), dtype=bool)
+    for k, counts in enumerate(sample_counts):
+        mask[k] = np.asarray(counts) == 0
+    return mask

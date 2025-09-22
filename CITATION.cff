@@ -1,0 +1,15 @@
+cff-version: 1.2.0
+title: Improving the Predictive Performance of Bootstrap Aggregating by Dirichlet Resampling
+message: If you use this software, please cite it as below.
+authors:
+  - family-names: Le
+    given-names: Quoc Viet
+  - family-names: Park
+    given-names: Joonha 
+abstract: >-
+  Python implementation of Dirichlet-Weighted and Dirichlet-Multinomial bagging random forests,
+  as described in the paper "Improving the Predictive Performance of Bootstrap Aggregating by Dirichlet Resampling"
+  by Quoc Viet Le, Joonha Park
+version: 0.1.0
+date-released: 2025-22-Sep
+repository-code: https://github.com/q-vietle/dirichlet_forest

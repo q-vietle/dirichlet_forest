@@ -1,13 +1,16 @@
 name: tests
 on: [push, pull_request]
 jobs:
-  ci:
+  test:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.9", "3.10", "3.11", "3.12"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
-        with: { python-version: "3.11" }
-      - run: pip install -U pip
-      - run: pip install -e .
-      - run: python -c "import dirichlet_forest as df; print(df.__version__)"
-
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: python -m pip install -U pip
+      - run: pip install -e .[test]
+      - run: pytest
