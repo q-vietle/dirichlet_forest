@@ -39,10 +39,10 @@ def has_duplicate_rows(X) -> bool:
 def prepare_sample_indices(
     sample_weight, n_samples: int
 ) -> Tuple[np.ndarray, Optional[np.ndarray]]:
-    """Return selected row indices and normalised weights based on ``sample_weight``.
+    """Return selected row indices and associated positive ``sample_weight`` values.
 
-    Zero-weighted samples are removed. The returned weight vector (if not ``None``)
-    has the same length as the selected indices and sums to one.
+    Zero-weighted samples are removed. If ``sample_weight`` is ``None`` the returned
+    weight vector is also ``None``.
     """
 
     indices = np.arange(n_samples, dtype=int)
@@ -61,8 +61,13 @@ def prepare_sample_indices(
 
     mask = sw > 0
     indices = indices[mask]
-    weights_norm = sw[mask]
-    weights_norm = weights_norm / weights_norm.sum()
+    weights_positive = sw[mask]
+
+    if is_int_like_nonneg(weights_positive):
+        repeated_indices = np.repeat(indices, weights_positive.astype(int))
+        return repeated_indices, None
+
+    weights_norm = weights_positive / weights_positive.sum()
     return indices, weights_norm
 
 

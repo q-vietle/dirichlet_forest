@@ -25,6 +25,20 @@ def _validate_n_estimators(n_estimators: int) -> None:
         raise ValueError("n_estimators must be at least 1")
 
 
+def _canonical_order(X, y, indices):
+    """Return a deterministic ordering for samples to stabilise randomness."""
+
+    keys = [np.asarray(indices)]
+    keys.append(np.asarray(y))
+    X_arr = np.asarray(X)
+    if X_arr.ndim == 1:
+        keys.append(X_arr)
+    else:
+        for col in range(X_arr.shape[1] - 1, -1, -1):
+            keys.append(X_arr[:, col])
+    return np.lexsort(tuple(keys))
+
+
 class _BaseForest(BaseEstimator):
     """Shared helpers for Dirichlet-based forests."""
 
@@ -78,7 +92,7 @@ class _BaseForest(BaseEstimator):
         return est
 
 
-class DirichletWeightedRFClassifier(_BaseForest, ClassifierMixin):
+class DirichletWeightedRFClassifier(ClassifierMixin, _BaseForest):
     """Random forest variant using per-tree Dirichlet weights."""
 
     def __init__(
@@ -107,9 +121,20 @@ class DirichletWeightedRFClassifier(_BaseForest, ClassifierMixin):
         X_used = X[indices]
         y_used = y[indices]
 
+        order = _canonical_order(X_used, y_used, indices)
+        if order.size:
+            indices = indices[order]
+            X_used = X_used[order]
+            y_used = y_used[order]
+            if weight_norm is not None:
+                weight_norm = weight_norm[order]
+
         classes = np.unique(y_used)
         if classes.size < 2:
-            raise ValueError("At least two classes with positive weight are required")
+            raise ValueError(
+                "At least two classes with positive weight are required; "
+                f"got {classes.size} class{'es' if classes.size != 1 else ''}."
+            )
         self.classes_ = classes
         self.n_features_in_ = X_used.shape[1]
 
@@ -175,7 +200,7 @@ class DirichletWeightedRFClassifier(_BaseForest, ClassifierMixin):
         return np.mean(stacked, axis=0)
 
 
-class DirichletWeightedRFRegressor(_BaseForest, RegressorMixin):
+class DirichletWeightedRFRegressor(RegressorMixin, _BaseForest):
     """Random forest regressor using per-tree Dirichlet weights."""
 
     def __init__(
@@ -201,6 +226,14 @@ class DirichletWeightedRFRegressor(_BaseForest, RegressorMixin):
         indices, weight_norm = prepare_sample_indices(sample_weight, n_samples)
         X_used = X[indices]
         y_used = y[indices]
+
+        order = _canonical_order(X_used, y_used, indices)
+        if order.size:
+            indices = indices[order]
+            X_used = X_used[order]
+            y_used = y_used[order]
+            if weight_norm is not None:
+                weight_norm = weight_norm[order]
         self.n_features_in_ = X_used.shape[1]
 
         alpha_vec = resolve_alpha_vector(self.alpha, n_samples, indices)
@@ -239,7 +272,7 @@ class DirichletWeightedRFRegressor(_BaseForest, RegressorMixin):
         return np.mean(stacked, axis=0)
 
 
-class DirichletMultinomialBaggingRFClassifier(_BaseForest, ClassifierMixin):
+class DirichletMultinomialBaggingRFClassifier(ClassifierMixin, _BaseForest):
     """Random forest with Dirichlet–Multinomial bagging."""
 
     def __init__(
@@ -268,9 +301,20 @@ class DirichletMultinomialBaggingRFClassifier(_BaseForest, ClassifierMixin):
         X_used = X[indices]
         y_used = y[indices]
 
+        order = _canonical_order(X_used, y_used, indices)
+        if order.size:
+            indices = indices[order]
+            X_used = X_used[order]
+            y_used = y_used[order]
+            if weight_norm is not None:
+                weight_norm = weight_norm[order]
+
         classes = np.unique(y_used)
         if classes.size < 2:
-            raise ValueError("At least two classes with positive weight are required")
+            raise ValueError(
+                "At least two classes with positive weight are required; "
+                f"got {classes.size} class{'es' if classes.size != 1 else ''}."
+            )
         self.classes_ = classes
         self.n_features_in_ = X_used.shape[1]
 
@@ -349,7 +393,7 @@ class DirichletMultinomialBaggingRFClassifier(_BaseForest, ClassifierMixin):
         return np.mean(stacked, axis=0)
 
 
-class DirichletMultinomialBaggingRFRegressor(_BaseForest, RegressorMixin):
+class DirichletMultinomialBaggingRFRegressor(RegressorMixin, _BaseForest):
     """Regression counterpart of the Dirichlet–Multinomial bagging forest."""
 
     def __init__(
@@ -377,6 +421,14 @@ class DirichletMultinomialBaggingRFRegressor(_BaseForest, RegressorMixin):
         indices, weight_norm = prepare_sample_indices(sample_weight, n_samples)
         X_used = X[indices]
         y_used = y[indices]
+
+        order = _canonical_order(X_used, y_used, indices)
+        if order.size:
+            indices = indices[order]
+            X_used = X_used[order]
+            y_used = y_used[order]
+            if weight_norm is not None:
+                weight_norm = weight_norm[order]
         self.n_features_in_ = X_used.shape[1]
 
         alpha_vec = resolve_alpha_vector(self.alpha, n_samples, indices)
