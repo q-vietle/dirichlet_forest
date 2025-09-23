@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 from sklearn.datasets import make_classification, make_regression
 
 from dirichlet_forest import (
@@ -92,3 +93,36 @@ def test_dmr_handles_float_sample_weight():
     pred = reg.predict(X)
     assert pred.shape == (X.shape[0],)
     assert hasattr(reg, "sample_counts_")
+
+
+def test_dm_defaults_match_random_forest_classifier_regressor():
+    clf = DirichletMultinomialBaggingRFClassifier()
+    assert clf.max_features is None
+    assert clf.mtry is None
+    assert clf._resolved_max_features() == "sqrt"
+
+    reg = DirichletMultinomialBaggingRFRegressor()
+    assert reg.max_features is None
+    assert reg.mtry is None
+    assert reg._resolved_max_features() == 1.0
+
+
+def test_dm_mtry_alias_and_conflict():
+    X, y = make_classification(n_samples=80, n_features=6, n_informative=4, random_state=1)
+    clf = DirichletMultinomialBaggingRFClassifier(
+        n_estimators=7,
+        alpha=1.0,
+        mtry=3,
+        random_state=0,
+    )
+    assert clf.max_features is None
+    assert clf.mtry == 3
+    assert clf._resolved_max_features() == 3
+
+    reg = DirichletMultinomialBaggingRFRegressor(n_estimators=6, alpha=1.0, mtry=2, random_state=0)
+    assert reg.max_features is None
+    assert reg.mtry == 2
+    assert reg._resolved_max_features() == 2
+
+    with pytest.raises(ValueError):
+        DirichletMultinomialBaggingRFClassifier(max_features=2, mtry=3)

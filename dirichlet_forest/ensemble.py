@@ -42,26 +42,44 @@ def _canonical_order(X, y, indices):
 class _BaseForest(BaseEstimator):
     """Shared helpers for Dirichlet-based forests."""
 
-    def __init__(self, base_estimator=None, max_depth=None, max_features=None, random_state=None, n_jobs=None):
+    def __init__(
+        self,
+        base_estimator=None,
+        max_depth=None,
+        max_features=None,
+        mtry=None,
+        random_state=None,
+        n_jobs=None,
+    ):
+        if mtry is not None and max_features is not None:
+            # scikit-learn parameter checks may probe with array-valued placeholders;
+            # we only error when two concrete values disagree.
+            if np.isscalar(mtry) and np.isscalar(max_features) and mtry != max_features:
+                raise ValueError("max_features and mtry must match when both are provided")
+            if np.isscalar(mtry) != np.isscalar(max_features):
+                raise ValueError("max_features and mtry must both be scalars when together")
         self.base_estimator = base_estimator
         self.max_depth = max_depth
         self.max_features = max_features
+        self.mtry = mtry
+        self._default_max_features = None
         self.random_state = random_state
         self.n_jobs = n_jobs
 
     def _make_classifier(self, rng) -> DecisionTreeClassifier:
+        max_features = self._resolved_max_features()
         if self.base_estimator is None:
             return DecisionTreeClassifier(
                 max_depth=self.max_depth,
-                max_features=self.max_features,
+                max_features=max_features,
                 random_state=rng.randint(0, 2**31 - 1),
             )
         est = clone(self.base_estimator)
         overrides = {}
         if self.max_depth is not None:
             overrides["max_depth"] = self.max_depth
-        if self.max_features is not None:
-            overrides["max_features"] = self.max_features
+        if max_features is not None:
+            overrides["max_features"] = max_features
         if overrides:
             est.set_params(**overrides)
         try:
@@ -71,18 +89,19 @@ class _BaseForest(BaseEstimator):
         return est
 
     def _make_regressor(self, rng) -> DecisionTreeRegressor:
+        max_features = self._resolved_max_features()
         if self.base_estimator is None:
             return DecisionTreeRegressor(
                 max_depth=self.max_depth,
-                max_features=self.max_features,
+                max_features=max_features,
                 random_state=rng.randint(0, 2**31 - 1),
             )
         est = clone(self.base_estimator)
         overrides = {}
         if self.max_depth is not None:
             overrides["max_depth"] = self.max_depth
-        if self.max_features is not None:
-            overrides["max_features"] = self.max_features
+        if max_features is not None:
+            overrides["max_features"] = max_features
         if overrides:
             est.set_params(**overrides)
         try:
@@ -90,6 +109,13 @@ class _BaseForest(BaseEstimator):
         except Exception:
             pass
         return est
+
+    def _resolved_max_features(self):
+        if self.mtry is not None:
+            return self.mtry
+        if self.max_features is not None:
+            return self.max_features
+        return self._default_max_features
 
 
 class DirichletWeightedRFClassifier(ClassifierMixin, _BaseForest):
@@ -102,14 +128,24 @@ class DirichletWeightedRFClassifier(ClassifierMixin, _BaseForest):
         base_estimator=None,
         max_depth=None,
         max_features=None,
+        mtry: int | float | str | None = None,
         random_state=None,
         voting: str = "soft",
         n_jobs=None,
     ) -> None:
-        super().__init__(base_estimator, max_depth, max_features, random_state, n_jobs)
+        super().__init__(
+            base_estimator=base_estimator,
+            max_depth=max_depth,
+            max_features=max_features,
+            mtry=mtry,
+            random_state=random_state,
+            n_jobs=n_jobs,
+        )
         self.n_estimators = n_estimators
         self.alpha = alpha
         self.voting = voting
+        if max_features is None and mtry is None:
+            self._default_max_features = "sqrt"
 
     def fit(self, X, y, sample_weight=None):
         X, y = check_X_y(X, y)
@@ -210,12 +246,22 @@ class DirichletWeightedRFRegressor(RegressorMixin, _BaseForest):
         base_estimator=None,
         max_depth=None,
         max_features=None,
+        mtry: int | float | str | None = None,
         random_state=None,
         n_jobs=None,
     ) -> None:
-        super().__init__(base_estimator, max_depth, max_features, random_state, n_jobs)
+        super().__init__(
+            base_estimator=base_estimator,
+            max_depth=max_depth,
+            max_features=max_features,
+            mtry=mtry,
+            random_state=random_state,
+            n_jobs=n_jobs,
+        )
         self.n_estimators = n_estimators
         self.alpha = alpha
+        if max_features is None and mtry is None:
+            self._default_max_features = 1.0
 
     def fit(self, X, y, sample_weight=None):
         X, y = check_X_y(X, y, y_numeric=True)
@@ -282,14 +328,24 @@ class DirichletMultinomialBaggingRFClassifier(ClassifierMixin, _BaseForest):
         base_estimator=None,
         max_depth=None,
         max_features=None,
+        mtry: int | float | str | None = None,
         random_state=None,
         oob_score: bool = False,
         n_jobs=None,
     ) -> None:
-        super().__init__(base_estimator, max_depth, max_features, random_state, n_jobs)
+        super().__init__(
+            base_estimator=base_estimator,
+            max_depth=max_depth,
+            max_features=max_features,
+            mtry=mtry,
+            random_state=random_state,
+            n_jobs=n_jobs,
+        )
         self.n_estimators = n_estimators
         self.alpha = alpha
         self.oob_score = oob_score
+        if max_features is None and mtry is None:
+            self._default_max_features = "sqrt"
 
     def fit(self, X, y, sample_weight=None):
         X, y = check_X_y(X, y)
@@ -403,14 +459,24 @@ class DirichletMultinomialBaggingRFRegressor(RegressorMixin, _BaseForest):
         base_estimator=None,
         max_features=None,
         max_depth=None,
+        mtry: int | float | str | None = None,
         random_state=None,
         oob_score: bool = False,
         n_jobs=None,
     ) -> None:
-        super().__init__(base_estimator, max_depth, max_features, random_state, n_jobs)
+        super().__init__(
+            base_estimator=base_estimator,
+            max_depth=max_depth,
+            max_features=max_features,
+            mtry=mtry,
+            random_state=random_state,
+            n_jobs=n_jobs,
+        )
         self.n_estimators = n_estimators
         self.alpha = alpha
         self.oob_score = oob_score
+        if max_features is None and mtry is None:
+            self._default_max_features = 1.0
 
     def fit(self, X, y, sample_weight=None):
         X, y = check_X_y(X, y, y_numeric=True)

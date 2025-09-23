@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 from sklearn.datasets import make_classification, make_regression
 
 from dirichlet_forest import (
@@ -76,3 +77,31 @@ def test_dwr_handles_float_sample_weight():
     reg.fit(X, y, sample_weight=sw)
     pred = reg.predict(X)
     assert pred.shape == (X.shape[0],)
+
+
+def test_dw_defaults_match_random_forest_classifier_regressor():
+    clf = DirichletWeightedRFClassifier()
+    assert clf.max_features is None
+    assert clf.mtry is None
+    assert clf._resolved_max_features() == "sqrt"
+
+    reg = DirichletWeightedRFRegressor()
+    assert reg.max_features is None
+    assert reg.mtry is None
+    assert reg._resolved_max_features() == 1.0
+
+
+def test_dw_mtry_alias_and_conflict():
+    X, y = make_classification(n_samples=60, n_features=5, n_informative=3, random_state=0)
+    clf = DirichletWeightedRFClassifier(n_estimators=5, alpha=1.0, mtry=2, random_state=0)
+    assert clf.max_features is None
+    assert clf.mtry == 2
+    assert clf._resolved_max_features() == 2
+
+    reg = DirichletWeightedRFRegressor(n_estimators=5, alpha=1.0, mtry=3, random_state=0)
+    assert reg.max_features is None
+    assert reg.mtry == 3
+    assert reg._resolved_max_features() == 3
+
+    with pytest.raises(ValueError):
+        DirichletWeightedRFClassifier(max_features=2, mtry=3)

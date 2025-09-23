@@ -58,6 +58,8 @@ oob_score = model.oob_score_
 
 Both estimators expose the standard scikit-learn API: `fit`, `predict`, `predict_proba`, and `feature_importances_`. They accept non-negative `sample_weight` during fitting and honour `n_jobs` for parallel tree training.
 
+Leaving both `max_features` and `mtry` unset makes the classifiers behave like `sklearn.ensemble.RandomForestClassifier` (`max_features="sqrt"`) and the regressors like `RandomForestRegressor` (`max_features=1.0`).
+
 ## Tests
 
 ```bash
