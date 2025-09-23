@@ -11,6 +11,12 @@ python -m pip install --upgrade pip
 pip install -e '.[dev,test]'
 ```
 
+To install directly from GitHub without cloning locally, run:
+
+```bash
+python -m pip install git+https://github.com/q-vietle/dirichlet_forest.git
+```
+
 ## Running the Algorithms
 
 ### Dirichlet-Weighted Random Forest
