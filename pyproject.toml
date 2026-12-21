@@ -9,7 +9,7 @@ description = "Dirichlet-Multinomial Bagging RF and Dirichlet-Weighted RF (sciki
 readme = "README.md"
 authors = [{ name = "Anonymous", email = "anonymous@example.com" }]
 license = { file = "LICENSE" }
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 dependencies = [
   "numpy>=1.21",
   "scipy>=1.7",
@@ -22,10 +22,10 @@ classifiers = [
   "License :: OSI Approved :: MIT License",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3 :: Only",
-  "Programming Language :: Python :: 3.9",
   "Programming Language :: Python :: 3.10",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
   "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
 
