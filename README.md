@@ -1,6 +1,27 @@
 # Dirichlet Forest
 
-This repository provides two scikit-learn compatible random forest variants that use Dirichlet-based resampling: Dirichlet-Weighted Random Forest (DW-RF) and Dirichlet-Multinomial Bagging Random Forest (DM-RF).
+**A random forest that resamples the training data more flexibly.** An ordinary random forest gives each tree a bootstrap sample. Here each tree gets random Dirichlet weights instead, and one number, `alpha`, controls how different the trees are.
+
+Paper: Quoc Viet Le and Joonha Park, *Improving the Predictive Performance of Bootstrap Aggregating by Dirichlet Resampling*, [arXiv:2609.21454](https://arxiv.org/abs/2609.21454).
+
+## Does it help?
+
+On 15 public classification datasets with 10 random splits each, compared with scikit-learn's random forest:
+
+| Method | Better probabilities (log-loss) | Better accuracy | Mean accuracy gain |
+|---|---:|---:|---:|
+| **Dirichlet weights (DW)** | **12 of 15 datasets** | 10 of 15 (3 worse, 2 tied) | under 0.1 points |
+| Dirichlet-multinomial bags (DM) | 7 of 15 | 7 of 15 | under 0.1 points |
+
+**The gain is mainly in the predicted probabilities; accuracy barely changes.** DM is no better than an ordinary forest.
+
+These numbers choose `alpha` for each split using only the other nine ([script](results/crossfit_alpha.py), [table](results/crossfit_alpha.csv)). Taking the best `alpha` after seeing every result, as in `results/best_alpha.csv`, makes DW look better: 14 of 15 on log-loss and 12 of 15 on accuracy. The ten splits reuse the same data, so the comparison is still not fully independent. Extra Trees has the higher accuracy on 10 of the 15 datasets.
+
+## What is in the package
+
+- Classifiers and regressors that work anywhere a scikit-learn forest does, including pipelines and grid search
+- Parallel training, sample weights, feature importances, and out-of-bag scores for DM
+- Automated tests, including scikit-learn's own estimator checks
 
 ## Environment Setup
 
