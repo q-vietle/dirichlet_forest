@@ -15,6 +15,7 @@ from .sampling import (
     dirichlet_weights,
     oob_mask_from_counts,
 )
+from .tuning import alpha_grid, alpha_upper_bound
 
 __all__ = [
     "__version__",
@@ -22,6 +23,8 @@ __all__ = [
     "DirichletWeightedRFRegressor",
     "DirichletMultinomialBaggingRFClassifier",
     "DirichletMultinomialBaggingRFRegressor",
+    "alpha_grid",
+    "alpha_upper_bound",
     "check_random_state",
     "dirichlet_weights",
     "dirichlet_multinomial_counts",

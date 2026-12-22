@@ -1,5 +1,12 @@
 #!/usr/bin/env python
-"""Run Dirichlet forest experiments across multiple datasets and seeds."""
+"""Compare Dirichlet forests with scikit-learn forests on 15 public datasets.
+
+Every method sees the same stratified 80/20 splits. The script writes one row per fit to
+``results/summary.csv``. ``results/readme_figures.py`` turns those rows into the README numbers.
+
+    pip install -e '.[experiments]'
+    python run_dirichlet_forest_grid.py --workers 4
+"""
 
 from __future__ import annotations
 
@@ -13,6 +20,7 @@ from typing import Dict, Iterable, List, Sequence, Tuple
 
 import numpy as np
 import pandas as pd
+from joblib import Parallel, delayed
 from tqdm.auto import tqdm
 
 from sklearn.datasets import fetch_openml, load_breast_cancer, load_digits, load_iris
@@ -25,6 +33,7 @@ from sklearn.tree import DecisionTreeClassifier
 from dirichlet_forest import (
     DirichletMultinomialBaggingRFClassifier,
     DirichletWeightedRFClassifier,
+    alpha_grid,
 )
 
 
@@ -73,33 +82,38 @@ DIRICHLET_METHODS = {
 }
 
 BASELINE_BUILDERS = {
-    "RF-bootstrap": lambda seed, n_estimators: RandomForestClassifier(
+    "RF-bootstrap": lambda seed, n_estimators, n_jobs: RandomForestClassifier(
         n_estimators=n_estimators,
         bootstrap=True,
         criterion="gini",
         max_features="sqrt",
-        n_jobs=-1,
+        n_jobs=n_jobs,
         random_state=seed,
     ),
-    "RF-no-bootstrap": lambda seed, n_estimators: RandomForestClassifier(
+    "RF-no-bootstrap": lambda seed, n_estimators, n_jobs: RandomForestClassifier(
         n_estimators=n_estimators,
         bootstrap=False,
         criterion="gini",
         max_features="sqrt",
-        n_jobs=-1,
+        n_jobs=n_jobs,
         random_state=seed,
     ),
-    "ET": lambda seed, n_estimators: ExtraTreesClassifier(
+    "ET": lambda seed, n_estimators, n_jobs: ExtraTreesClassifier(
         n_estimators=n_estimators,
         bootstrap=False,
         criterion="gini",
         max_features="sqrt",
-        n_jobs=-1,
+        n_jobs=n_jobs,
         random_state=seed,
     ),
 }
 
-BASELINE_ORDER = ["RF-bootstrap", "RF-no-bootstrap", "ET", "Subsample"]
+# Together with RF-bootstrap (all rows drawn with replacement) and RF-no-bootstrap, these give an
+# ordinary forest 12 settings to choose from, as many as DM and DW have values of alpha.
+MAX_SAMPLES = (0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9)
+
+METRICS = ("accuracy", "logloss", "logloss_smooth", "brier", "auroc")
+
 ALL_METHOD_ORDER = ["RF-bootstrap", "RF-no-bootstrap", "ET", "Subsample", "DM", "DW"]
 
 
@@ -123,46 +137,6 @@ class DatasetBundle:
     @property
     def n_classes(self) -> int:
         return len(self.classes)
-
-
-def alpha_cap(n: int, eps: float = 0.01) -> float:
-    """Compute the maximum admissible Dirichlet α for a given sample size."""
-
-    if n <= 1:
-        raise ValueError("n must be greater than 1 for alpha_cap computation")
-    cap = (n - 1) / (n * n * eps * eps) - 1.0 / n
-    return max(cap, np.finfo(float).eps)
-
-
-def make_alpha_grid(n: int, eps: float, min_total_concentration: float) -> np.ndarray:
-    """Generate a geometric grid of α values translated from T = n * α."""
-
-    cap = alpha_cap(n, eps)
-    if not np.isfinite(cap) or cap <= 0:
-        return np.array([cap], dtype=float)
-
-    min_total_concentration = max(float(min_total_concentration), np.nextafter(0.0, 1.0))
-    T_min = max(1e-3, min_total_concentration)
-    T_max = n * cap
-    if T_max <= T_min:
-        return np.array([min(T_max / n, cap)], dtype=float)
-
-    ratio = T_max / T_min
-    if ratio >= 1e3:
-        num = 12
-    elif ratio >= 50:
-        num = 8
-    else:
-        num = 6
-
-    T_values = np.geomspace(T_min, T_max, num=num)
-    T_values = T_values[T_values >= min_total_concentration]
-    if T_values.size == 0:
-        T_values = np.array([min_total_concentration], dtype=float)
-    T_values = np.clip(T_values, min_total_concentration, T_max)
-    alphas = np.clip(T_values / n, np.nextafter(0.0, 1.0), cap)
-    alphas = np.unique(np.append(alphas, cap))
-    return np.sort(alphas)
 
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
@@ -206,6 +180,18 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         default="results",
         help="Output directory for CSV files and plots.",
     )
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=1,
+        help="Splits to run at the same time. With 1, each model uses all cores. With more, one core each.",
+    )
+    parser.add_argument(
+        "--data_home",
+        type=str,
+        default=None,
+        help="Folder for the OpenML downloads (scikit-learn's default if not set).",
+    )
     return parser.parse_args(argv)
 
 
@@ -221,7 +207,7 @@ def resolve_datasets(selected: Iterable[str]) -> List[str]:
     return selected
 
 
-def load_dataset(name: str) -> DatasetBundle:
+def load_dataset(name: str, data_home: str | None = None) -> DatasetBundle:
     """Load, clean, and one-hot encode a dataset by name."""
 
     if name in SKLEARN_LOADERS:
@@ -232,7 +218,7 @@ def load_dataset(name: str) -> DatasetBundle:
         fetch_kwargs = OPENML_DATASETS.get(name)
         if fetch_kwargs is None:
             raise ValueError(f"No loader configured for dataset '{name}'")
-        dataset = fetch_openml(as_frame=True, **fetch_kwargs)
+        dataset = fetch_openml(as_frame=True, data_home=data_home, **fetch_kwargs)
         if isinstance(dataset.data, pd.DataFrame):
             X_df = dataset.data.copy()
         else:
@@ -260,6 +246,35 @@ def load_dataset(name: str) -> DatasetBundle:
     return DatasetBundle(name=name, X=X, y=y, classes=encoder.classes_)
 
 
+def probability_scores(y_true: np.ndarray, proba: np.ndarray, n_estimators: int) -> Dict[str, float]:
+    """Accuracy, log-loss, smoothed log-loss, Brier score and AUROC (one against the rest).
+
+    A forest can give the true class a probability of exactly zero. Log-loss then depends on where
+    scikit-learn clips it (a cost of about 36 for one row). ``logloss_smooth`` avoids that by adding one
+    vote, shared equally among the classes, to the ``n_estimators`` trees. The Brier score is the squared
+    error summed over classes.
+    """
+
+    n_classes = proba.shape[1]
+    labels = np.arange(n_classes)
+    smooth = (n_estimators * proba + 1.0 / n_classes) / (n_estimators + 1.0)
+    try:
+        if n_classes == 2:
+            auroc = roc_auc_score(y_true, proba[:, 1])
+        else:
+            auroc = roc_auc_score(y_true, proba, multi_class="ovr")
+    except ValueError:  # a class is missing from the test rows
+        auroc = math.nan
+    return {
+        "accuracy": float(accuracy_score(y_true, np.argmax(proba, axis=1))),
+        "logloss": float(log_loss(y_true, proba, labels=labels)),
+        "logloss_smooth": float(log_loss(y_true, smooth, labels=labels)),
+        "brier": float(np.mean(np.sum((proba - np.eye(n_classes)[y_true]) ** 2, axis=1))),
+        "auroc": float(auroc),
+        "zero_prob_rows": int(np.sum(proba[np.arange(len(y_true)), y_true] <= 0)),
+    }
+
+
 def evaluate_model(
     model,
     X_train: np.ndarray,
@@ -267,73 +282,31 @@ def evaluate_model(
     X_test: np.ndarray,
     y_test: np.ndarray,
     n_classes: int,
+    n_estimators: int,
 ) -> Dict[str, float]:
-    """Fit a classifier and compute accuracy, log-loss, and AUROC."""
+    """Fit a classifier and score its predicted probabilities on the test rows."""
 
     start = time.perf_counter()
     model.fit(X_train, y_train)
     fit_time = time.perf_counter() - start
 
-    proba = None
-    predict_time = math.nan
+    start = time.perf_counter()
+    proba = model.predict_proba(X_test)
+    predict_time = time.perf_counter() - start
 
-    if hasattr(model, "predict_proba"):
-        start = time.perf_counter()
-        proba = model.predict_proba(X_test)
-        predict_time = time.perf_counter() - start
-    else:
-        start = time.perf_counter()
-        _ = model.predict(X_test)
-        predict_time = time.perf_counter() - start
-
-    if proba is not None:
-        model_classes = getattr(model, "classes_", None)
-        if model_classes is not None and len(model_classes) != n_classes:
-            aligned = np.zeros((proba.shape[0], n_classes), dtype=float)
-            model_classes = np.asarray(model_classes, dtype=int)
-            aligned[:, model_classes] = proba
-            proba = aligned
-    accuracy = math.nan
-    logloss = math.nan
-    auroc = math.nan
-
-    if proba is not None:
-        y_pred = np.argmax(proba, axis=1)
-        accuracy = accuracy_score(y_test, y_pred)
-        try:
-            logloss = log_loss(y_test, proba, labels=np.arange(n_classes))
-        except ValueError:
-            logloss = math.nan
-        try:
-            if n_classes == 2:
-                auroc = roc_auc_score(y_test, proba[:, 1])
-            else:
-                auroc = roc_auc_score(y_test, proba, multi_class="ovr")
-        except ValueError:
-            auroc = math.nan
-    else:
-        y_pred = model.predict(X_test)
-        accuracy = accuracy_score(y_test, y_pred)
-
-    return {
-        "accuracy": float(accuracy),
-        "logloss": float(logloss),
-        "auroc": float(auroc),
-        "fit_time_sec": float(fit_time),
-        "predict_time_sec": float(predict_time),
-    }
+    if len(model.classes_) != n_classes:
+        aligned = np.zeros((proba.shape[0], n_classes), dtype=float)
+        aligned[:, np.asarray(model.classes_, dtype=int)] = proba
+        proba = aligned
+    scores = probability_scores(y_test, proba, n_estimators)
+    return {**scores, "fit_time_sec": float(fit_time), "predict_time_sec": float(predict_time)}
 
 
 def make_nan_metrics() -> Dict[str, float]:
     """Return a metrics dictionary filled with NaNs."""
 
-    return {
-        "accuracy": math.nan,
-        "logloss": math.nan,
-        "auroc": math.nan,
-        "fit_time_sec": math.nan,
-        "predict_time_sec": math.nan,
-    }
+    names = (*METRICS, "zero_prob_rows", "fit_time_sec", "predict_time_sec")
+    return {name: math.nan for name in names}
 
 
 def mean_and_se(values: Sequence[float]) -> Tuple[float, float]:
@@ -366,7 +339,7 @@ def format_metric(values: Sequence[float]) -> str:
     return f"{mean:.4f} ± {se:.4f}"
 
 
-def build_subsample_model(seed: int, n_estimators: int, train_size: int) -> BaggingClassifier:
+def build_subsample_model(seed: int, n_estimators: int, train_size: int, n_jobs: int) -> BaggingClassifier:
     """Create the requested subsampling bagging classifier."""
 
     max_samples = int(round(0.632 * float(train_size)))
@@ -378,7 +351,7 @@ def build_subsample_model(seed: int, n_estimators: int, train_size: int) -> Bagg
         bootstrap=False,
         max_samples=max_samples,
         random_state=seed,
-        n_jobs=-1,
+        n_jobs=n_jobs,
     )
 
 
@@ -585,161 +558,134 @@ def plot_alpha_curves(
         fig.tight_layout(rect=[0, 0.03, 1, 0.97])
         fig.savefig(plots_dir / f"{dataset}_grid.png", dpi=200)
         plt.close(fig)
+
+
+def build_candidates(
+    seed: int,
+    train_size: int,
+    n_estimators: int,
+    epsilon: float,
+    min_total_concentration: float,
+    n_jobs: int,
+) -> List[Tuple[str, float, float, object]]:
+    """Return (method, alpha, max_samples, model) for every model fitted on one split."""
+
+    candidates = []
+    for alpha in alpha_grid(train_size, num=12, eps=epsilon, min_total=min_total_concentration):
+        for label, estimator_cls in DIRICHLET_METHODS.items():
+            model = estimator_cls(
+                n_estimators=n_estimators,
+                alpha=float(alpha),
+                max_features="sqrt",
+                random_state=seed,
+                n_jobs=n_jobs,
+            )
+            candidates.append((label, float(alpha), math.nan, model))
+    for fraction in MAX_SAMPLES:
+        model = RandomForestClassifier(
+            n_estimators=n_estimators,
+            max_samples=max(1, int(round(fraction * train_size))),
+            max_features="sqrt",
+            n_jobs=n_jobs,
+            random_state=seed,
+        )
+        candidates.append(("RF-max-samples", math.nan, fraction, model))
+    for label, builder in BASELINE_BUILDERS.items():
+        candidates.append((label, math.nan, math.nan, builder(seed, n_estimators, n_jobs)))
+    subsample = build_subsample_model(seed, n_estimators, train_size, n_jobs)
+    candidates.append(("Subsample", math.nan, math.nan, subsample))
+    return candidates
+
+
+def split_indices(bundle: DatasetBundle, seed: int) -> Tuple[np.ndarray, np.ndarray]:
+    """Stratified 80/20 split number ``seed``."""
+
+    splitter = StratifiedShuffleSplit(n_splits=1, test_size=0.2, random_state=seed)
+    return next(splitter.split(bundle.X, bundle.y))
+
+
+def score_candidate(
+    bundle: DatasetBundle,
+    seed: int,
+    train_idx: np.ndarray,
+    test_idx: np.ndarray,
+    candidate: Tuple[str, float, float, object],
+    n_estimators: int,
+) -> Dict[str, float]:
+    """Fit one candidate and return its row of the results table. A failed fit gives NaN."""
+
+    label, alpha, max_samples, model = candidate
+    X, y = bundle.X, bundle.y
+    try:
+        metrics = evaluate_model(
+            model, X[train_idx], y[train_idx], X[test_idx], y[test_idx], bundle.n_classes, n_estimators
+        )
+    except ValueError as exc:
+        print(f"{bundle.name}, {label}, seed {seed}, alpha {alpha:.3g}: {exc}", file=sys.stderr)
+        metrics = make_nan_metrics()
+    return {
+        "dataset": bundle.name,
+        "method": label,
+        "seed": seed,
+        "n": bundle.n_samples,
+        "d": bundle.n_features,
+        "C": bundle.n_classes,
+        "alpha": alpha,
+        "max_samples": max_samples,
+        **metrics,
+    }
+
+
+def run_split(
+    bundle: DatasetBundle,
+    seed: int,
+    n_estimators: int,
+    epsilon: float,
+    min_total_concentration: float,
+    n_jobs: int,
+) -> List[Dict[str, float]]:
+    """Fit every method on one train/test split and return one row per fit."""
+
+    train_idx, test_idx = split_indices(bundle, seed)
+    candidates = build_candidates(
+        seed, len(train_idx), n_estimators, epsilon, min_total_concentration, n_jobs
+    )
+    return [score_candidate(bundle, seed, train_idx, test_idx, c, n_estimators) for c in candidates]
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
     datasets = resolve_datasets(args.datasets)
-    seeds = list(range(args.seeds))
-
     outdir = Path(args.outdir)
     ensure_directory(outdir)
-    plots_dir = outdir / "plots"
 
+    n_jobs = -1 if args.workers == 1 else 1
     summary_rows: List[Dict[str, float]] = []
-    train_sizes: Dict[str, int] = {}
-
-    dataset_bar = tqdm(datasets, desc="Datasets")
-    for dataset_name in dataset_bar:
-        bundle = load_dataset(dataset_name)
-        dataset_bar.set_postfix({"n": bundle.n_samples, "d": bundle.n_features})
-        dataset_summary_rows_before = len(summary_rows)
-
-        split_generator = StratifiedShuffleSplit(
-            n_splits=1,
-            test_size=0.2,
-            random_state=0,
+    for name in tqdm(datasets, desc="Datasets"):
+        bundle = load_dataset(name, args.data_home)
+        splits = Parallel(n_jobs=args.workers)(
+            delayed(run_split)(
+                bundle, seed, args.n_estimators, args.epsilon, args.min_total_concentration, n_jobs
+            )
+            for seed in range(args.seeds)
         )
-        default_train_size = None
-        # Determine consistent train size by running a dummy split with a fixed seed.
-        for train_idx, _ in split_generator.split(bundle.X, bundle.y):
-            default_train_size = len(train_idx)
-        if default_train_size is None:
-            raise RuntimeError("Failed to compute train size for dataset splits")
+        summary_rows.extend(row for rows in splits for row in rows)
 
-        train_sizes[dataset_name] = default_train_size
-        alpha_grid = make_alpha_grid(
-            default_train_size,
-            args.epsilon,
-            args.min_total_concentration,
-        )
+    summary_df = pd.DataFrame(summary_rows).sort_values(
+        ["dataset", "method", "seed", "alpha", "max_samples"], ignore_index=True
+    )
+    write_outputs(summary_df, outdir, datasets)
+    return 0
 
-        seed_bar = tqdm(seeds, desc=f"{dataset_name} seeds", leave=False)
-        for seed in seed_bar:
-            splitter = StratifiedShuffleSplit(n_splits=1, test_size=0.2, random_state=seed)
-            for train_idx, test_idx in splitter.split(bundle.X, bundle.y):
-                X_train, X_test = bundle.X[train_idx], bundle.X[test_idx]
-                y_train, y_test = bundle.y[train_idx], bundle.y[test_idx]
 
-            train_size = len(train_idx)
-            if train_size != default_train_size:
-                seed_bar.write(
-                    f"Warning: train size mismatch for {dataset_name} seed {seed}; recomputing alpha grid."
-                )
-                train_sizes[dataset_name] = train_size
-                alpha_grid = make_alpha_grid(
-                    train_size,
-                    args.epsilon,
-                    args.min_total_concentration,
-                )
+def write_outputs(summary_df: pd.DataFrame, outdir: Path, datasets: Sequence[str]) -> None:
+    """Write the table of fits, the best alpha per dataset and one plot per dataset."""
 
-            # Dirichlet methods grid search
-            for method_label, estimator_cls in DIRICHLET_METHODS.items():
-                for alpha in alpha_grid:
-                    estimator = estimator_cls(
-                        n_estimators=args.n_estimators,
-                        alpha=float(alpha),
-                        max_features="sqrt",
-                        random_state=seed,
-                        n_jobs=-1,
-                    )
-                    try:
-                        metrics = evaluate_model(
-                            estimator,
-                            X_train,
-                            y_train,
-                            X_test,
-                            y_test,
-                            bundle.n_classes,
-                        )
-                    except Exception as exc:  # noqa: BLE001
-                        seed_bar.write(
-                            f"Dirichlet fit failed ({dataset_name}, {method_label}, seed={seed}, alpha={alpha:.3g}): {exc}"
-                        )
-                        metrics = make_nan_metrics()
-                    summary_rows.append(
-                        {
-                            "dataset": dataset_name,
-                            "method": method_label,
-                            "seed": seed,
-                            "n": bundle.n_samples,
-                            "d": bundle.n_features,
-                            "C": bundle.n_classes,
-                            "alpha": float(alpha),
-                            "accuracy": metrics["accuracy"],
-                            "logloss": metrics["logloss"],
-                            "auroc": metrics["auroc"],
-                            "fit_time_sec": metrics["fit_time_sec"],
-                            "predict_time_sec": metrics["predict_time_sec"],
-                        }
-                    )
-
-            # Baseline methods
-            subsample_model = build_subsample_model(seed, args.n_estimators, train_size)
-            baseline_models = {
-                **{name: builder(seed, args.n_estimators) for name, builder in BASELINE_BUILDERS.items()},
-                "Subsample": subsample_model,
-            }
-            for method_label, estimator in baseline_models.items():
-                try:
-                    metrics = evaluate_model(
-                        estimator,
-                        X_train,
-                        y_train,
-                        X_test,
-                        y_test,
-                        bundle.n_classes,
-                    )
-                except Exception as exc:  # noqa: BLE001
-                    seed_bar.write(
-                        f"Baseline fit failed ({dataset_name}, {method_label}, seed={seed}): {exc}"
-                    )
-                    metrics = make_nan_metrics()
-                summary_rows.append(
-                    {
-                        "dataset": dataset_name,
-                        "method": method_label,
-                        "seed": seed,
-                        "n": bundle.n_samples,
-                        "d": bundle.n_features,
-                        "C": bundle.n_classes,
-                        "alpha": math.nan,
-                        "accuracy": metrics["accuracy"],
-                        "logloss": metrics["logloss"],
-                        "auroc": metrics["auroc"],
-                        "fit_time_sec": metrics["fit_time_sec"],
-                        "predict_time_sec": metrics["predict_time_sec"],
-                    }
-                )
-
-        dataset_bar.write(
-            f"Processed {dataset_name}: {len(summary_rows) - dataset_summary_rows_before} rows appended."
-        )
-
-    summary_df = pd.DataFrame(summary_rows)
-    summary_path = outdir / "summary.csv"
-    summary_df.to_csv(summary_path, index=False)
-
+    summary_df.to_csv(outdir / "summary.csv", index=False)
     alpha_map = aggregate_best_alpha(summary_df)
     write_best_alpha_csv(summary_df, alpha_map, outdir / "best_alpha.csv")
-
-    plot_alpha_curves(summary_df, alpha_map, train_sizes, plots_dir, datasets)
-
+    plot_alpha_curves(summary_df, alpha_map, {}, outdir / "plots", datasets)
     print_summary_table(summary_df, alpha_map, datasets)
-
-    print(f"\nSummary written to {summary_path}")
-    print(f"Best alpha selections written to {outdir / 'best_alpha.csv'}")
-    print(f"Plots saved under {plots_dir}/")
-
-    return 0
 
 
 if __name__ == "__main__":

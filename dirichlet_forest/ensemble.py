@@ -39,6 +39,23 @@ def _canonical_order(X, y, indices):
     return np.lexsort(tuple(keys))
 
 
+def _draw_counts(rng, alpha_vec, n_draws, make_estimator):
+    """Draw all bags and tree seeds up front, so the result does not depend on ``n_jobs``."""
+
+    draws = []
+    for _ in range(n_draws):
+        probs = rng.dirichlet(alpha_vec)
+        counts = rng.multinomial(alpha_vec.shape[0], probs).astype(float, copy=False)
+        draws.append((counts, make_estimator(rng)))
+    return draws
+
+
+def _counts_per_row(counts, indices, n_samples):
+    """Map counts of the reordered, possibly repeated training rows back to the rows of ``X``."""
+
+    return np.bincount(indices, weights=counts, minlength=n_samples).astype(int)
+
+
 class _BaseForest(BaseEstimator):
     """Shared helpers for Dirichlet-based forests."""
 
@@ -319,7 +336,13 @@ class DirichletWeightedRFRegressor(RegressorMixin, _BaseForest):
 
 
 class DirichletMultinomialBaggingRFClassifier(ClassifierMixin, _BaseForest):
-    """Random forest with Dirichlet–Multinomial bagging."""
+    """Random forest with Dirichlet–Multinomial bagging.
+
+    With ``oob_score=True`` the fitted model has ``oob_score_`` and
+    ``oob_decision_function_``. The latter and each array in ``sample_counts_``
+    follow the row order of the ``X`` passed to ``fit``. Rows that were in every
+    bag, or that have zero ``sample_weight``, are NaN in ``oob_decision_function_``.
+    """
 
     def __init__(
         self,
@@ -378,46 +401,45 @@ class DirichletMultinomialBaggingRFClassifier(ClassifierMixin, _BaseForest):
         if weight_norm is not None:
             alpha_vec = adjust_dirichlet_params(alpha_vec, weight_norm)
 
-        self.estimators_ = []
-        self.sample_counts_ = []
+        draws = _draw_counts(rng, alpha_vec, self.n_estimators, self._make_classifier)
+        in_training = np.zeros(n_samples, dtype=bool)
+        in_training[indices] = True
 
-        if self.oob_score:
-            oob_sum = np.zeros((X_used.shape[0], len(self.classes_)), dtype=float)
-            oob_counts = np.zeros(X_used.shape[0], dtype=int)
-
-        for _ in range(self.n_estimators):
-            probs = rng.dirichlet(alpha_vec)
-            counts = rng.multinomial(X_used.shape[0], probs).astype(float, copy=False)
-
-            est = self._make_classifier(rng)
+        def _fit_one(counts, est):
             est.fit(X_used, y_used, sample_weight=counts)
-            self.estimators_.append(est)
-            self.sample_counts_.append(counts.astype(int, copy=False))
+            row_counts = _counts_per_row(counts, indices, n_samples)
+            if not self.oob_score:
+                return est, row_counts, None, None
+            rows = np.flatnonzero(in_training & (row_counts == 0))
+            if rows.size == 0:
+                return est, row_counts, rows, None
+            aligned = np.zeros((rows.size, len(self.classes_)), dtype=float)
+            aligned[:, np.searchsorted(self.classes_, est.classes_)] = est.predict_proba(X[rows])
+            return est, row_counts, rows, aligned
 
-            if self.oob_score:
-                oob_mask = counts == 0.0
-                if np.any(oob_mask):
-                    proba_est = est.predict_proba(X_used[oob_mask])
-                    aligned = np.zeros((proba_est.shape[0], len(self.classes_)), dtype=float)
-                    idx_map = np.searchsorted(self.classes_, est.classes_)
-                    aligned[:, idx_map] = proba_est
-                    oob_sum[oob_mask] += aligned
-                    oob_counts[oob_mask] += 1
+        fitted = Parallel(n_jobs=self.n_jobs, prefer="threads")(
+            delayed(_fit_one)(counts, est) for counts, est in draws
+        )
+        self.estimators_ = [f[0] for f in fitted]
+        self.sample_counts_ = [f[1] for f in fitted]
 
         if self.oob_score:
+            oob_sum = np.zeros((n_samples, len(self.classes_)), dtype=float)
+            oob_counts = np.zeros(n_samples, dtype=int)
+            for _, _, rows, proba in fitted:
+                if rows.size:
+                    oob_sum[rows] += proba
+                    oob_counts[rows] += 1
             has_oob = oob_counts > 0
             if not np.any(has_oob):
                 raise ValueError(
                     "oob_score=True but there are no out-of-bag samples; increase n_estimators"
                 )
-            oob_df = np.full((X_used.shape[0], len(self.classes_)), np.nan, dtype=float)
+            oob_df = np.full((n_samples, len(self.classes_)), np.nan, dtype=float)
             oob_df[has_oob] = oob_sum[has_oob] / oob_counts[has_oob, None]
             self.oob_decision_function_ = oob_df
-            preds = np.full(X_used.shape[0], -1, dtype=int)
-            preds[has_oob] = np.argmax(oob_df[has_oob], axis=1)
-            y_true_idx = np.searchsorted(self.classes_, y_used)
-            valid = has_oob
-            self.oob_score_ = np.mean(preds[valid] == y_true_idx[valid])
+            preds = self.classes_[np.argmax(oob_df[has_oob], axis=1)]
+            self.oob_score_ = float(np.mean(preds == y[has_oob]))
 
         return self
 
@@ -450,7 +472,11 @@ class DirichletMultinomialBaggingRFClassifier(ClassifierMixin, _BaseForest):
 
 
 class DirichletMultinomialBaggingRFRegressor(RegressorMixin, _BaseForest):
-    """Regression counterpart of the Dirichlet–Multinomial bagging forest."""
+    """Regression counterpart of the Dirichlet–Multinomial bagging forest.
+
+    ``oob_prediction_`` and ``sample_counts_`` follow the row order of the ``X``
+    passed to ``fit``.
+    """
 
     def __init__(
         self,
@@ -501,39 +527,40 @@ class DirichletMultinomialBaggingRFRegressor(RegressorMixin, _BaseForest):
         if weight_norm is not None:
             alpha_vec = adjust_dirichlet_params(alpha_vec, weight_norm)
 
-        self.estimators_ = []
-        self.sample_counts_ = []
+        draws = _draw_counts(rng, alpha_vec, self.n_estimators, self._make_regressor)
+        in_training = np.zeros(n_samples, dtype=bool)
+        in_training[indices] = True
 
-        if self.oob_score:
-            oob_sum = np.zeros(X_used.shape[0], dtype=float)
-            oob_counts = np.zeros(X_used.shape[0], dtype=int)
-
-        for _ in range(self.n_estimators):
-            probs = rng.dirichlet(alpha_vec)
-            counts = rng.multinomial(X_used.shape[0], probs).astype(float, copy=False)
-
-            est = self._make_regressor(rng)
+        def _fit_one(counts, est):
             est.fit(X_used, y_used, sample_weight=counts)
-            self.estimators_.append(est)
-            self.sample_counts_.append(counts.astype(int, copy=False))
+            row_counts = _counts_per_row(counts, indices, n_samples)
+            if not self.oob_score:
+                return est, row_counts, None, None
+            rows = np.flatnonzero(in_training & (row_counts == 0))
+            return est, row_counts, rows, est.predict(X[rows]) if rows.size else None
 
-            if self.oob_score:
-                oob_mask = counts == 0.0
-                if np.any(oob_mask):
-                    pred = est.predict(X_used[oob_mask])
-                    oob_sum[oob_mask] += pred
-                    oob_counts[oob_mask] += 1
+        fitted = Parallel(n_jobs=self.n_jobs, prefer="threads")(
+            delayed(_fit_one)(counts, est) for counts, est in draws
+        )
+        self.estimators_ = [f[0] for f in fitted]
+        self.sample_counts_ = [f[1] for f in fitted]
 
         if self.oob_score:
+            oob_sum = np.zeros(n_samples, dtype=float)
+            oob_counts = np.zeros(n_samples, dtype=int)
+            for _, _, rows, pred in fitted:
+                if rows.size:
+                    oob_sum[rows] += pred
+                    oob_counts[rows] += 1
             has_oob = oob_counts > 0
             if not np.any(has_oob):
                 raise ValueError(
                     "oob_score=True but there are no out-of-bag samples; increase n_estimators"
                 )
-            oob_pred = np.full(X_used.shape[0], np.nan, dtype=float)
+            oob_pred = np.full(n_samples, np.nan, dtype=float)
             oob_pred[has_oob] = oob_sum[has_oob] / oob_counts[has_oob]
             self.oob_prediction_ = oob_pred
-            self.oob_score_ = r2_score(y_used[has_oob], oob_pred[has_oob])
+            self.oob_score_ = r2_score(y[has_oob], oob_pred[has_oob])
 
         return self
 

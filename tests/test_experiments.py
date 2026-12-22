@@ -1,0 +1,41 @@
+"""Checks on the scoring and the choice of settings behind the README results."""
+
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+pd = pytest.importorskip("pandas")
+pytest.importorskip("matplotlib")
+pytest.importorskip("tqdm")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "results"))
+
+from readme_figures import choose_on_other_splits  # noqa: E402
+from run_dirichlet_forest_grid import probability_scores  # noqa: E402
+
+
+def test_setting_is_chosen_without_the_scored_split():
+    # Setting b looks best only because of split 0, so it must not be used for split 0.
+    scores = pd.DataFrame({"a": [1.0, 1.0, 1.0], "b": [-9.0, 2.0, 2.0]})
+    chosen = choose_on_other_splits(scores, higher_is_better=False)
+    assert chosen.tolist() == [1.0, 2.0, 2.0]
+
+
+def test_settings_with_a_failed_fit_are_dropped():
+    scores = pd.DataFrame({"a": [0.5, 0.5, 0.5], "b": [0.9, np.nan, 0.9]})
+    assert choose_on_other_splits(scores, higher_is_better=True).tolist() == [0.5, 0.5, 0.5]
+
+
+@pytest.mark.filterwarnings("ignore:Only one class")
+def test_probability_scores():
+    proba = np.array([[1.0, 0.0], [0.25, 0.75]])
+    good = probability_scores(np.array([0, 1]), proba, n_estimators=200)
+    assert good["brier"] == pytest.approx(0.5 * (0.25**2 + 0.25**2))
+    assert good["zero_prob_rows"] == 0
+    bad = probability_scores(np.array([1, 1]), proba, n_estimators=200)
+    assert bad["zero_prob_rows"] == 1
+    # One row with probability zero costs log(2 * 201) after smoothing and about 36 without it.
+    smooth_second = -np.log((200 * 0.75 + 0.5) / 201)
+    assert bad["logloss_smooth"] == pytest.approx((np.log(402) + smooth_second) / 2)
+    assert bad["logloss"] > 17
