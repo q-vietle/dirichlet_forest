@@ -11,7 +11,7 @@ pytest.importorskip("matplotlib")
 pytest.importorskip("tqdm")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "results"))
 
-from readme_figures import choose_on_other_splits  # noqa: E402
+from readme_figures import choose_on_other_splits, expected_choice  # noqa: E402
 from run_dirichlet_forest_grid import probability_scores  # noqa: E402
 
 
@@ -25,6 +25,30 @@ def test_setting_is_chosen_without_the_scored_split():
 def test_settings_with_a_failed_fit_are_dropped():
     scores = pd.DataFrame({"a": [0.5, 0.5, 0.5], "b": [0.9, np.nan, 0.9]})
     assert choose_on_other_splits(scores, higher_is_better=True).tolist() == [0.5, 0.5, 0.5]
+
+
+def test_expected_choice_with_every_setting_matches_the_direct_choice():
+    rng = np.random.default_rng(0)
+    scores = pd.DataFrame(rng.random((10, 6)))
+    direct = choose_on_other_splits(scores, higher_is_better=False).mean()
+    assert expected_choice(scores, 6, rng, draws=3) == pytest.approx(direct)
+    assert expected_choice(scores, 1, rng, draws=20_000) == pytest.approx(scores.to_numpy().mean(), abs=0.01)
+
+
+def test_parameter_search_runs_on_a_small_dataset(tmp_path):
+    from sklearn.datasets import load_iris
+
+    import run_parameter_search as search
+    from run_dirichlet_forest_grid import DatasetBundle
+
+    X, y = load_iris(return_X_y=True)
+    bundle = DatasetBundle(name="iris", X=X, y=y, classes=np.unique(y))
+    alphas = search.alpha_grid(120, num=12, eps=0.01, min_total=1e-2)
+    for setting in search.random_settings(3):
+        for method in ("RF", "DW"):
+            assert 0.5 < search.search_one(bundle, 0, method, setting)["accuracy"] <= 1
+            model = search.build(method, setting, alphas, 120, 0)
+            assert model.max_features == setting["max_features"]
 
 
 @pytest.mark.filterwarnings("ignore:Only one class")

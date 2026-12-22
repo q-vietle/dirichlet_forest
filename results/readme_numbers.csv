@@ -39,10 +39,70 @@ RF tuned,RF default,logloss_smooth,percent change,-7.965895891102814,-12.4373164
 RF tuned,RF default,brier,percent change,-7.592335873237288,-11.64828309071525,-3.3501929777754236,14.0,15.0,0.0001220703125
 RF tuned,RF default,auroc,percentage points,0.18680845724021972,0.007430568061500387,0.36618634641893905,11.0,14.0,0.010498046875
 RF tuned,RF default,accuracy,percentage points,0.07318216836458502,-0.15005559757144615,0.2964199343006162,10.0,15.0,0.3575439453125
+RF wide search,RF default,logloss,percent change,-15.822438309347097,-23.199843639365458,-7.736361122622981,12.0,15.0,0.001708984375
+RF wide search,RF default,logloss_smooth,percent change,-11.21367996155348,-16.493296544825643,-5.600265609802458,14.0,15.0,0.0001220703125
+RF wide search,RF default,brier,percent change,-10.100280045780375,-15.280872676141243,-4.602893075705028,15.0,15.0,6.103515625e-05
+RF wide search,RF default,auroc,percentage points,0.1776675632083613,-0.04966968852118328,0.40500481493790585,11.0,14.0,0.03271484375
+RF wide search,RF default,accuracy,percentage points,0.057484786062510874,-0.1880035934696583,0.30297316559468007,9.0,15.0,0.5015869140625
+DW,RF wide search,logloss,percent change,2.0246026109203674,-3.431934667024139,7.7894591967327065,6.0,15.0,0.52447509765625
+DW,RF wide search,logloss_smooth,percent change,3.5240805324489255,-0.6162611143016306,7.836909440637019,6.0,15.0,0.1876220703125
+DW,RF wide search,brier,percent change,2.058397739067064,-4.561489833272936,9.137459615300369,5.0,15.0,0.12054443359375
+DW,RF wide search,auroc,percentage points,0.05803778336028901,-0.1614042039724427,0.2774797706930207,9.0,14.0,0.625732421875
+DW,RF wide search,accuracy,percentage points,0.16891851871385125,-0.28510221306371564,0.6229392504914182,10.0,15.0,0.30279541015625
+DW wide search,DW,logloss,percent change,-4.393074552530196,-8.30231168917156,-0.31717961598123345,7.0,15.0,0.0390625
+DW wide search,DW,logloss_smooth,percent change,-4.493004536527289,-8.324983289147603,-0.5008506163709181,7.0,15.0,0.015625
+DW wide search,DW,brier,percent change,-3.163988564909803,-5.361295896356932,-0.9156644792228552,8.0,15.0,0.0078125
+DW wide search,DW,auroc,percentage points,0.02150855221080748,-0.09203281884328911,0.13504992326490406,4.0,14.0,0.6875
+DW wide search,DW,accuracy,percentage points,-0.013601314108169968,-0.42812864248066673,0.40092601426432684,3.0,15.0,1.0
+DW wide search,DW,"logloss_smooth, character datasets",percent change,-14.260627214209688,-22.01107602208633,-5.739947793322808,4.0,4.0,0.125
+DW,RF wide search,"logloss_smooth, character datasets",percent change,11.228207166956627,-2.6577984683493483,27.09507156105133,0.0,4.0,0.125
+DW wide search,DW,"logloss_smooth, other datasets",percent change,-0.6716271014557074,-1.7055312900741582,0.37315214336146596,3.0,11.0,0.25
+DW,RF wide search,"logloss_smooth, other datasets",percent change,0.8568833720893787,-2.595426644232246,4.4315536024972735,6.0,11.0,1.0
 ,,Dirichlet fits,value,3600.0,,,,,
 ,,Dirichlet fits that failed,value,44.0,,,,,
 ,,largest n * alpha of a failed fit,value,0.010000000000000002,,,,,
 ,,other fits that failed,value,0.0,,,,,
+,,"smoothed log-loss after 1 settings, DW, percent change against RF default",value,31.759175393088057,,,,,
+,,"smoothed log-loss after 2 settings, DW, percent change against RF default",value,4.216128712652778,,,,,
+,,"smoothed log-loss after 3 settings, DW, percent change against RF default",value,-3.501238612886637,,,,,
+,,"smoothed log-loss after 4 settings, DW, percent change against RF default",value,-5.9573147328532805,,,,,
+,,"smoothed log-loss after 6 settings, DW, percent change against RF default",value,-7.549717158147273,,,,,
+,,"smoothed log-loss after 8 settings, DW, percent change against RF default",value,-8.084778541600778,,,,,
+,,"smoothed log-loss after 1 settings, RF, percent change against RF default",value,24.792295024953816,,,,,
+,,"smoothed log-loss after 2 settings, RF, percent change against RF default",value,10.14879706683065,,,,,
+,,"smoothed log-loss after 3 settings, RF, percent change against RF default",value,5.120848240979914,,,,,
+,,"smoothed log-loss after 4 settings, RF, percent change against RF default",value,2.2832934816499284,,,,,
+,,"smoothed log-loss after 6 settings, RF, percent change against RF default",value,-0.7730900551205511,,,,,
+,,"smoothed log-loss after 8 settings, RF, percent change against RF default",value,-2.7324691936919776,,,,,
+,,"smoothed log-loss after 12 settings, RF, percent change against RF default",value,-5.1013380620656745,,,,,
+,,"smoothed log-loss after 16 settings, RF, percent change against RF default",value,-6.908627761487496,,,,,
+,,"smoothed log-loss after 24 settings, RF, percent change against RF default",value,-9.234639590167548,,,,,
+,,"Brier score of 10 trees, DW, percent change against 800 trees",value,17.116378655379073,,,,,
+,,"Brier score of 25 trees, DW, percent change against 800 trees",value,6.4055951152483415,,,,,
+,,"Brier score of 50 trees, DW, percent change against 800 trees",value,3.12024777062041,,,,,
+,,"Brier score of 100 trees, DW, percent change against 800 trees",value,1.8527383557452648,,,,,
+,,"Brier score of 200 trees, DW, percent change against 800 trees",value,0.5368104889893033,,,,,
+,,"Brier score of 400 trees, DW, percent change against 800 trees",value,0.02003469380782441,,,,,
+,,"Brier score of 800 trees, DW, percent change against 800 trees",value,0.0,,,,,
+,,"Brier score of 10 trees, RF, percent change against 800 trees",value,18.52730244013816,,,,,
+,,"Brier score of 25 trees, RF, percent change against 800 trees",value,7.554425819933708,,,,,
+,,"Brier score of 50 trees, RF, percent change against 800 trees",value,4.2718361904062085,,,,,
+,,"Brier score of 100 trees, RF, percent change against 800 trees",value,2.1945970019568772,,,,,
+,,"Brier score of 200 trees, RF, percent change against 800 trees",value,0.8946508501498585,,,,,
+,,"Brier score of 400 trees, RF, percent change against 800 trees",value,0.041673927013796686,,,,,
+,,"Brier score of 800 trees, RF, percent change against 800 trees",value,0.0,,,,,
+,,"digits: smoothed log-loss of DW, percent change against RF default",value,-15.888548874151976,,,,,
+,,"digits: smoothed log-loss of RF wide search, percent change against RF default",value,-27.26360094312047,,,,,
+,,"digits: smoothed log-loss of DW wide search, percent change against RF default",value,-28.741913756936576,,,,,
+,,"optdigits: smoothed log-loss of DW, percent change against RF default",value,-12.924480715877174,,,,,
+,,"optdigits: smoothed log-loss of RF wide search, percent change against RF default",value,-29.012155585714382,,,,,
+,,"optdigits: smoothed log-loss of DW wide search, percent change against RF default",value,-30.94791720703909,,,,,
+,,"pendigits: smoothed log-loss of DW, percent change against RF default",value,-15.46585188795665,,,,,
+,,"pendigits: smoothed log-loss of RF wide search, percent change against RF default",value,-17.160623200384418,,,,,
+,,"pendigits: smoothed log-loss of DW wide search, percent change against RF default",value,-25.175249263748412,,,,,
+,,"letter: smoothed log-loss of DW, percent change against RF default",value,-12.968031239672062,,,,,
+,,"letter: smoothed log-loss of RF wide search, percent change against RF default",value,-17.694315686196525,,,,,
+,,"letter: smoothed log-loss of DW wide search, percent change against RF default",value,-20.908979366406932,,,,,
 ,,cost of one row with probability zero,value,36.04365338911715,,,,,
 ,,RF default: test rows with probability zero for the true class,value,127.0,,,,,
 ,,"fit time, DW / RF default, geometric mean",value,0.9967821955103683,,,,,
