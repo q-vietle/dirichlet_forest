@@ -1,6 +1,6 @@
 # Dirichlet Forest
 
-Dirichlet Forest is a Python package of random forests that use Dirichlet resampling in place of the bootstrap. One parameter, `alpha`, sets how unequal the training rows are within each tree, from a few dominant rows to nearly equal weights. The estimators follow the scikit-learn API. On 15 public classification datasets, the weighted version reduces log-loss by 14% compared with a default random forest (95% CI 7% to 21%) and matches a random forest whose bootstrap settings are tuned.
+Dirichlet Forest is a Python package of random forests that use Dirichlet resampling in place of the bootstrap. One parameter, `alpha`, sets how unequal the training rows are within each tree, from a few dominant rows to nearly equal weights. The estimators follow the scikit-learn API. On 15 public classification datasets, the weighted version reduces log-loss by 14% compared with a default random forest (95% CI 7% to 21%), or by 8% once zero probabilities are smoothed (4% to 12%). A random forest whose bootstrap settings are tuned does about as well.
 
 The package accompanies the preprint by Quoc Viet Le and Joonha Park, [Improving the Predictive Performance of Bootstrap Aggregating by Dirichlet Resampling](https://arxiv.org/abs/2609.21454).
 
@@ -64,11 +64,9 @@ There is a classifier and a regressor for each method: `DirichletWeightedRFClass
 
 Each of the 15 datasets is split ten times into 80% training and 20% test rows, and every forest has 200 trees. Log-loss is sensitive to a few rows: an unpruned forest can give the true class a probability of zero, which scikit-learn scores as a loss of about 36. A smoothed log-loss, which adds one vote shared equally by the classes, is reported next to it.
 
-The first question is how `alpha` affects the result.
-
 <p align="center"><img src="results/figures/alpha.png" width="820" alt="Change in smoothed log-loss against alpha for pendigits, phoneme and adult. The loss falls toward the no-bootstrap forest on the first two and has a minimum at a small alpha on adult"></p>
 
-The best value depends on the data. On `pendigits` and `phoneme` large values work best, and DW behaves like a forest without the bootstrap. On `adult` turning the bootstrap off increases the loss, and DW does best at an `alpha` near 0.02.
+The best value of `alpha` depends on the data. On `pendigits` and `phoneme` large values work best, and DW behaves like a forest without the bootstrap. On `adult` turning the bootstrap off increases the loss, and DW does best at an `alpha` near 0.02.
 
 A method with a tuning parameter needs a fair comparison. For each split, `alpha` is the value that did best on the other nine. The random forest receives the same treatment, with 12 candidates as well: bootstrap on, bootstrap off, and `max_samples` from 0.05 to 0.9.
 
@@ -109,7 +107,7 @@ python run_dirichlet_forest_grid.py --workers 4   # downloads the data; about 30
 python results/readme_figures.py                  # figures and results/readme_numbers.csv
 ```
 
-The saved results use Python 3.12, scikit-learn 1.10.0 and NumPy 2.5.5. Dirichlet draws can differ slightly between platforms. [All fits](results/summary.csv) · [Means by dataset](results/comparison.csv) · [Every number on this page](results/readme_numbers.csv)
+The saved results use Python 3.12, scikit-learn 1.10.0 and NumPy 2.5.5. Dirichlet draws can differ slightly between platforms. [All fits](results/summary.csv) · [Means by dataset](results/comparison.csv) · [Numbers quoted here](results/readme_numbers.csv)
 
 ## Citation
 
