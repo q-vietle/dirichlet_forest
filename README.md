@@ -92,3 +92,18 @@ The scikit-learn compatibility checks can be run separately with:
 ```bash
 pytest tests/test_estimator_checks.py
 ```
+
+## Citation
+
+If you use this package, please cite the [preprint](https://arxiv.org/abs/2609.21454):
+
+```bibtex
+@misc{le2026dirichlet,
+  title         = {Improving the Predictive Performance of Bootstrap Aggregating by Dirichlet Resampling},
+  author        = {Le, Quoc Viet and Park, Joonha},
+  year          = {2026},
+  eprint        = {2609.21454},
+  archivePrefix = {arXiv},
+  url           = {https://arxiv.org/abs/2609.21454}
+}
+```
